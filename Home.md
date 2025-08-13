@@ -86,6 +86,163 @@ GPU (The Side Effect): The memoryMap.writeByte() method, in its switch statement
 The CPU has no idea it just turned the screen on. It just performed a simple memory write. The intelligence of the MemoryMap is what routes that action to the correct component, making the whole system work together seamlessly.
 
 
+===============
+
+You can create a "headless" or "core" library for your emulator that is completely language-agnostic in its logic, and then write thin "frontend" wrappers for any platform you want, like Java Swing or a web browser.
+
+This is the ideal way to structure such a project.
+
+## The Core/Frontend Abstraction
+Think of your emulator core as a car engine. The engine itself (Processor, MemoryMap, APU logic) is a self-contained unit. It doesn't know or care if it's placed in a sedan, an SUV, or a pickup truck.
+
+The frontend is the car's dashboard, steering wheel, and pedals.
+
+The Java frontend is a dashboard with physical gauges (JFrame) and a real horn (javax.sound).
+
+The TypeScript frontend is a digital dashboard on a touchscreen (<canvas>) with speakers that play sound through the car's stereo (Web Audio API).
+
+The engine's job is to run and report its state ("I'm at 3000 RPM," "My temperature is 90°C"). The dashboard's job is to listen to that state and display it in a platform-specific way. The connection between them is a standardized set of wires and signals—an interface.
+
+## How to Implement This Abstraction
+To achieve this, you define a clear IPlatformFrontend interface that your core emulator will communicate through. The core will no longer know about GPU or APU directly; it will only know about this interface.
+
+Step 1: Define the Interface
+First, define the contract. This interface describes all the actions the core needs the frontend to perform.
+
+Conceptual Interface (IPlatformFrontend.java or .ts)
+
+Java
+
+public interface IPlatformFrontend {
+    // Graphics
+    void renderScanline(int[] pixelData, int lineNumber);
+    void presentFrame(); // Called when a full frame is ready to be drawn
+
+    // Audio
+    void queueAudioSamples(float[] samples);
+
+    // Input
+    int getJoypadState();
+
+    // Debugging / System
+    void onBreakpointHit(String message);
+}
+Step 2: Refactor Your Core to Use the Interface
+Now, your Emulator or Processor class will no longer create a GPU or APU. Instead, it will be given an object that implements your new interface.
+
+Emulator.java (Core Logic)
+
+Java
+
+public class EmulatorCore {
+    private final IPlatformFrontend frontend;
+    private final Processor processor;
+    private final MemoryMap memoryMap;
+    // ... other core components
+
+    public EmulatorCore(IPlatformFrontend frontend, byte[] rom) {
+        this.frontend = frontend;
+        this.processor = new Processor();
+        this.memoryMap = new MemoryMap(rom);
+        // ... initialize components ...
+        // The core now needs to tell the MMU about the frontend
+        this.memoryMap.setFrontend(frontend);
+    }
+
+    public void runFrame() {
+        // Main loop logic that runs for one full frame
+        // ...
+    }
+}
+Your MemoryMap or GPU logic, instead of drawing directly, will now call the interface methods.
+
+GPU.java (Now part of the core logic)
+
+Java
+
+// This GPU class no longer knows about Swing or Canvas.
+// It just prepares pixel data.
+public class GpuCore {
+    private final IPlatformFrontend frontend;
+    private int[] currentScanlinePixels = new int[160];
+
+    public GpuCore(IPlatformFrontend frontend) {
+        this.frontend = frontend;
+    }
+
+    private void renderScanline() {
+        // ... logic to fill the currentScanlinePixels array ...
+        
+        // Instead of drawing to a BufferedImage, call the interface
+        frontend.renderScanline(currentScanlinePixels, this.currentLine);
+    }
+}
+Step 3: Create Concrete Frontend Implementations
+Now you can create platform-specific classes that implement the interface.
+
+Java Frontend (JavaSwingFrontend.java)
+
+Java
+
+public class JavaSwingFrontend implements IPlatformFrontend {
+    private final GPUPanel panel; // Your JPanel class
+    private final AudioOutput audio; // Your audio class
+
+    public JavaSwingFrontend() {
+        this.panel = new GPUPanel(); // Creates the JFrame, etc.
+        this.audio = new AudioOutput();
+    }
+
+    @Override
+    public void renderScanline(int[] pixelData, int lineNumber) {
+        panel.drawScanline(pixelData, lineNumber);
+    }
+
+    @Override
+    public void presentFrame() {
+        panel.repaint();
+    }
+
+    @Override
+    public void queueAudioSamples(float[] samples) {
+        audio.playSamples(samples);
+    }
+    
+    // ... implement other interface methods ...
+}
+TypeScript Frontend (WebFrontend.ts)
+
+TypeScript
+
+class WebFrontend implements IPlatformFrontend {
+    private canvasContext: CanvasRenderingContext2D;
+    private audioContext: AudioContext;
+    private imageData: ImageData;
+
+    constructor(canvas: HTMLCanvasElement) {
+        this.canvasContext = canvas.getContext('2d');
+        this.imageData = this.canvasContext.createImageData(160, 144);
+        this.audioContext = new AudioContext();
+        // ... setup audio nodes ...
+    }
+
+    renderScanline(pixelData: number[], lineNumber: number): void {
+        // Logic to copy your pixelData into this.imageData
+    }
+
+    presentFrame(): void {
+        this.canvasContext.putImageData(this.imageData, 0, 0);
+    }
+
+    queueAudioSamples(samples: Float32Array): void {
+        // Logic to send samples to the Web Audio API
+    }
+
+    // ... implement other interface methods ...
+}
+By structuring your project this way, the core emulator is completely decoupled and portable. To support a new platform (like Android, iOS, or even a different desktop UI framework), you just need to write a new class that implements IPlatformFrontend.
+
+
 ================
 
 You can run a simple test ROM and see it "work" once you have a functional CPU core, a basic memory map, and a way to see the program's output. You don't need a perfect GPU, cycle-accurate timing, or audio for this first major milestone.
